@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Celestial Navigation Globe with PZX Triangle</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: sans-serif; }
+    #controls {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(255,255,255,0.9);
+      padding: 10px;
+      border-radius: 8px;
+      z-index: 10;
+    }
+    input[type=range] { width: 100px; }
+    .info-box {
+      position: absolute;
+      bottom: 10px;
+      left: 10px;
+      background: rgba(255,255,255,0.9);
+      padding: 10px;
+      font-size: 12px;
+      border-radius: 8px;
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+  <div id="controls">
+    <label>Observer Latitude: <span id="latVal">0</span>°</label><br>
+    <input type="range" id="latitude" min="-90" max="90" value="15" /><br>
+    <label>Observer Longitude: <span id="lonVal">0</span>°</label><br>
+    <input type="range" id="longitude" min="-180" max="180" value="10" /><br>
+    <label>Sun Declination: <span id="decVal">0</span>°</label><br>
+    <input type="range" id="declination" min="-23.5" max="23.5" value="23.5" step="0.1" /><br>
+    <label>Sun GHA: <span id="ghaVal">0</span>°</label><br>
+    <input type="range" id="gha" min="0" max="360" value="50" />
+  </div>
+  <div class="info-box" id="infoBox"></div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    let scene = new THREE.Scene();
+    let camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 1000);
+    let renderer = new THREE.WebGLRenderer();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const createLabel = (text, position) => {
+      const div = document.createElement('div');
+      div.style.position = 'absolute';
+      div.style.color = 'black';
+      div.innerHTML = text;
+      div.style.fontSize = '12px';
+      div.style.zIndex = '100';
+      document.body.appendChild(div);
+      return { element: div, position: position };
+    };
+
+    let labels = [];
+
+    function updateLabelsPosition() {
+      labels.forEach(label => {
+        const pos = label.position.clone().project(camera);
+        label.element.style.left = (pos.x * 0.5 + 0.5) * window.innerWidth + 'px';
+        label.element.style.top = (-pos.y * 0.5 + 0.5) * window.innerHeight + 'px';
+      });
+    }
+
+    let globe = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 64, 64),
+      new THREE.MeshBasicMaterial({ map: new THREE.TextureLoader().load('https://threejs.org/examples/textures/land_ocean_ice_cloud_2048.jpg') })
+    );
+    scene.add(globe);
+
+    let celestialSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(2.5, 64, 64),
+      new THREE.MeshBasicMaterial({ color: 0x9999ff, wireframe: true, opacity: 0.1, transparent: true })
+    );
+    scene.add(celestialSphere);
+
+    let observerMarker = new THREE.Mesh(new THREE.SphereGeometry(0.04), new THREE.MeshBasicMaterial({ color: 0xff0000 }));
+    let sunMarker = new THREE.Mesh(new THREE.SphereGeometry(0.05), new THREE.MeshBasicMaterial({ color: 0xffff00 }));
+    let poleMarker = new THREE.Mesh(new THREE.SphereGeometry(0.04), new THREE.MeshBasicMaterial({ color: 0x0000ff }));
+    scene.add(observerMarker);
+    scene.add(sunMarker);
+    scene.add(poleMarker);
+
+    let rationalHorizon = new THREE.Mesh(
+      new THREE.CircleGeometry(1.2, 64),
+      new THREE.MeshBasicMaterial({ color: 0x00ff00, side: THREE.DoubleSide, transparent: true, opacity: 0.15 })
+    );
+    rationalHorizon.geometry.rotateX(Math.PI / 2);
+    scene.add(rationalHorizon);
+
+    let triangleLines = new THREE.Group();
+    scene.add(triangleLines);
+
+    function drawLine(start, end, color) {
+      let material = new THREE.LineBasicMaterial({ color });
+      let geometry = new THREE.BufferGeometry().setFromPoints([start, end]);
+      return new THREE.Line(geometry, material);
+    }
+
+    camera.position.z = 4;
+
+    let latitude = 15, longitude = 10, declination = 23.5, gha = 50;
+
+    function updatePositions() {
+      triangleLines.clear();
+      labels.forEach(l => document.body.removeChild(l.element));
+      labels = [];
+
+      let latRad = THREE.MathUtils.degToRad(latitude);
+      let lonRad = THREE.MathUtils.degToRad(longitude);
+      let decRad = THREE.MathUtils.degToRad(declination);
+      let ghaRad = THREE.MathUtils.degToRad(gha);
+
+      let Z = new THREE.Vector3(
+        Math.cos(latRad) * Math.sin(lonRad),
+        Math.sin(latRad),
+        Math.cos(latRad) * Math.cos(lonRad)
+      );
+
+      let P = new THREE.Vector3(0, 1, 0); // Celestial North Pole
+
+      let X = new THREE.Vector3(
+        2.5 * Math.cos(decRad) * Math.sin(ghaRad),
+        2.5 * Math.sin(decRad),
+        2.5 * Math.cos(decRad) * Math.cos(ghaRad)
+      );
+
+      observerMarker.position.copy(Z);
+      poleMarker.position.copy(P);
+      sunMarker.position.copy(X);
+
+      rationalHorizon.position.copy(Z);
+      let zenithUp = Z.clone().normalize();
+      rationalHorizon.lookAt(zenithUp.clone().add(new THREE.Vector3(0.1, 0.1, 0.1)));
+
+      triangleLines.add(drawLine(Z, P, 0xff00ff)); // PZ
+      triangleLines.add(drawLine(Z, X, 0x00ffff)); // ZX
+      triangleLines.add(drawLine(P, X, 0xffff00)); // PX
+
+      labels.push(createLabel("Z (Zenith)", Z.clone()));
+      labels.push(createLabel("P (Pole)", P.clone()));
+      labels.push(createLabel("X (GP of Sun)", X.clone()));
+
+      // Geometry calculations
+      let PZ = 90 - latitude;
+      let PX = 90 - declination;
+      let ZX = Z.angleTo(X) * (180 / Math.PI);
+
+      let LHA = (gha - longitude + 360) % 360;
+      let altitude = 90 - ZX;
+      let azimuth = LHA; // Approximate for now
+
+      document.getElementById('infoBox').innerHTML =
+        `<b>PZX Triangle Sides:</b><br>` +
+        `PZ = 90 - Latitude = ${PZ.toFixed(2)}°<br>` +
+        `PX = 90 - Declination = ${PX.toFixed(2)}°<br>` +
+        `ZX = Zenith Distance = ${ZX.toFixed(2)}°<br>` +
+        `<b>Angles:</b><br>` +
+        `Angle at Z (Azimuth ≈ LHA) = ${azimuth.toFixed(2)}°<br>` +
+        `Altitude = ${altitude.toFixed(2)}°`;
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      globe.rotation.y += 0.0005;
+      celestialSphere.rotation.y += 0.0003;
+      updatePositions();
+      updateLabelsPosition();
+      renderer.render(scene, camera);
+    }
+
+    animate();
+
+    const updateUI = () => {
+      document.getElementById('latVal').textContent = latitude;
+      document.getElementById('lonVal').textContent = longitude;
+      document.getElementById('decVal').textContent = declination;
+      document.getElementById('ghaVal').textContent = gha;
+    };
+
+    document.getElementById('latitude').addEventListener('input', e => { latitude = parseFloat(e.target.value); updateUI(); });
+    document.getElementById('longitude').addEventListener('input', e => { longitude = parseFloat(e.target.value); updateUI(); });
+    document.getElementById('declination').addEventListener('input', e => { declination = parseFloat(e.target.value); updateUI(); });
+    document.getElementById('gha').addEventListener('input', e => { gha = parseFloat(e.target.value); updateUI(); });
+
+    updateUI();
+  </script>
+</body>
+</html>
